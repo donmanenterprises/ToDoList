@@ -7,28 +7,24 @@ export default defineConfig({
     react(),
     VitePWA({
       registerType: "autoUpdate",
-
+      includeAssets: ["favicon.svg"],
       manifest: {
-        name: "My Todo Application",
-        short_name: "My Todos",
-        description: "Manage and claim your tasks",
-        theme_color: "#5C6AC4",
+        name: "Todo List",
+        short_name: "Todo",
+        description: "My personal task management application",
+        theme_color: "#1565C0",
         background_color: "#ffffff",
         display: "standalone",
         start_url: "/",
         icons: [
           {
-            src: "/pwa-192x192.png",
-            sizes: "192x192",
-            type: "image/png",
-          },
-          {
-            src: "/pwa-512x512.png",
-            sizes: "512x512",
-            type: "image/png",
-          },
-        ],
-      },
-    }),
-  ],
+            src: "/icon.svg",
+            sizes: "any",
+            type: "image/svg+xml",
+            purpose: "any"
+          }
+        ]
+      }
+    })
+  ]
 });
