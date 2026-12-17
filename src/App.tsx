@@ -5,8 +5,9 @@ import React, {
   useState,
 } from "react";
 
-import { v4 as uuid } from "uuid";
+import Auth from "./Auth";
 import styled from "@emotion/styled";
+import { supabase } from "./supabase";
 
 // -------------------- TYPES --------------------
 
@@ -18,47 +19,21 @@ type Todo = {
   completed_at: number | null;
   claimedBy: string | null;
   claimedAt: number | null;
+  claimedByName: string | null;
 };
 
 type Filter = "all" | "active" | "completed";
 
-type User = {
+type SupabaseUser = {
   id: string;
-  name: string;
 };
 
-// -------------------- USERS --------------------
+// -------------------- DATE CONVERSION --------------------
 
-const users: User[] = [
-  { id: "1", name: "Sathish" },
-  { id: "2", name: "Sruthi" },
-  { id: "3", name: "Anu" },
-  { id: "4", name: "Tarun" },
-];
+const toTimestamp = (value: string | null): number | null => {
+  if (!value) return null;
 
-const STORAGE_KEY = "todos";
-
-// -------------------- LOCAL STORAGE --------------------
-
-const loadTodos = (): Todo[] => {
-  try {
-    const savedTodos = localStorage.getItem(STORAGE_KEY);
-
-    if (!savedTodos) return [];
-
-    const parsedTodos = JSON.parse(savedTodos);
-
-    if (!Array.isArray(parsedTodos)) return [];
-
-    return parsedTodos.map((todo: any) => ({
-      ...todo,
-      claimedBy: todo.claimedBy ?? null,
-      claimedAt: todo.claimedAt ?? null,
-      completed_at: todo.completed_at ?? null,
-    }));
-  } catch {
-    return [];
-  }
+  return new Date(value).getTime();
 };
 
 // -------------------- SORTING --------------------
@@ -80,171 +55,378 @@ const sortTodos = (todos: Todo[]): Todo[] => {
 // -------------------- MAIN COMPONENT --------------------
 
 const App: React.FC = () => {
-  const [todos, setTodos] = useState<Todo[]>(loadTodos);
+  const [todos, setTodos] = useState<Todo[]>([]);
 
   const [input, setInput] = useState("");
 
   const [filter, setFilter] = useState<Filter>("all");
 
-  const [currentUser, setCurrentUser] = useState("1");
+  const [currentUser, setCurrentUser] =
+    useState<SupabaseUser | null>(null);
 
-  // -------------------- SAVE TODOS --------------------
+  const [currentUserName, setCurrentUserName] = useState("");
+  const [authLoading, setAuthLoading] = useState(true);
+  const [loading, setLoading] = useState(true);
+
+  const [error, setError] = useState("");
+
+  // -------------------- AUTHENTICATION --------------------
 
   useEffect(() => {
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(todos));
-  }, [todos]);
+    let mounted = true;
 
-  // -------------------- SYNC BROWSER TABS --------------------
+    const initializeAuth = async () => {
+      try {
+        const {
+          data: { session },
+          error: sessionError,
+        } = await supabase.auth.getSession();
 
-  useEffect(() => {
-    const handleStorage = (event: StorageEvent) => {
-      if (event.key === STORAGE_KEY && event.newValue) {
-        try {
-          setTodos(JSON.parse(event.newValue));
-        } catch {
-          console.error("Unable to synchronize todos");
+        if (sessionError) {
+          throw sessionError;
+        }
+
+        if (mounted) {
+          setCurrentUser(session?.user ? { id: session.user.id } : null);
+          setAuthLoading(false);
+        }
+      } catch (err) {
+        console.error("Authentication error:", err);
+        if (mounted) {
+          setError("Unable to check your login session.");
+          setAuthLoading(false);
         }
       }
     };
 
-    window.addEventListener("storage", handleStorage);
+    initializeAuth();
+
+    const {
+      data: { subscription },
+    } = supabase.auth.onAuthStateChange((_event, session) => {
+      if (mounted) {
+        setCurrentUser(session?.user ? { id: session.user.id } : null);
+        setAuthLoading(false);
+      }
+    });
 
     return () => {
-      window.removeEventListener("storage", handleStorage);
+      mounted = false;
+      subscription.unsubscribe();
     };
   }, []);
+
+  // -------------------- LOAD PROFILE --------------------
+
+  useEffect(() => {
+    if (!currentUser) {
+      setCurrentUserName("");
+      return;
+    }
+
+    let mounted = true;
+
+    const loadProfile = async () => {
+      const { data, error: profileError } = await supabase
+        .from("profiles")
+        .select("display_name")
+        .eq("id", currentUser.id)
+        .single();
+
+      if (profileError) {
+        console.error("Profile loading error:", profileError.message);
+        if (mounted) {
+          setCurrentUserName("User");
+        }
+        return;
+      }
+
+      if (mounted) {
+        setCurrentUserName(data.display_name);
+      }
+    };
+
+    loadProfile();
+
+    return () => {
+      mounted = false;
+    };
+  }, [currentUser]);
+
+  // -------------------- LOAD TODOS --------------------
+
+  const loadTodos = useCallback(async () => {
+    const {
+      data,
+      error: fetchError,
+    } = await supabase
+      .from("todos")
+      .select("*")
+      .order("created_at", { ascending: true });
+
+    if (fetchError) {
+      console.error("Load error:", fetchError);
+      setError(fetchError.message);
+      return;
+    }
+
+    const mappedTodos: Todo[] = (data || []).map((todo: any) => ({
+      id: todo.id,
+      label: todo.label,
+      checked: todo.checked,
+      created_at: new Date(todo.created_at).getTime(),
+      completed_at: toTimestamp(todo.completed_at),
+      claimedBy: todo.claimed_by,
+      claimedAt: toTimestamp(todo.claimed_at),
+      claimedByName: todo.claimed_by_name ?? null,
+    }));
+
+    setTodos(mappedTodos);
+    setError("");
+  }, []);
+
+  // -------------------- INITIAL DATA LOAD --------------------
+
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const initializeTodos = async () => {
+      setLoading(true);
+      await loadTodos();
+      setLoading(false);
+    };
+
+    initializeTodos();
+
+  }, [currentUser, loadTodos]);
+
+  // -------------------- REALTIME SYNCHRONIZATION --------------------
+
+  useEffect(() => {
+    if (!currentUser) return;
+
+    const channel = supabase
+      .channel("shared-todo-changes")
+      .on(
+        "postgres_changes",
+        {
+          event: "*",
+          schema: "public",
+          table: "todos",
+        },
+        () => {
+          loadTodos();
+        }
+      )
+      .subscribe();
+
+    return () => {
+      supabase.removeChannel(channel);
+    };
+  }, [currentUser, loadTodos]);
+
+  // -------------------- LOGOUT --------------------
+
+  const handleLogout = async () => {
+    const { error: signOutError } = await supabase.auth.signOut();
+
+    if (signOutError) {
+      setError(signOutError.message);
+    }
+  };
 
   // -------------------- ADD TODO --------------------
 
   const addTodo = useCallback(
-    (event: React.FormEvent<HTMLFormElement>) => {
+    async (event: React.FormEvent<HTMLFormElement>) => {
       event.preventDefault();
+
+      if (!currentUser) return;
 
       const trimmedInput = input.trim();
 
       if (!trimmedInput) return;
 
-      const newTodo: Todo = {
-        id: uuid(),
-        label: trimmedInput,
-        checked: false,
-        created_at: Date.now(),
-        completed_at: null,
-        claimedBy: null,
-        claimedAt: null,
-      };
+      const { error: insertError } = await supabase
+        .from("todos")
+        .insert({
+          label: trimmedInput,
+          checked: false,
+        });
 
-      setTodos((previousTodos) => [
-        ...previousTodos,
-        newTodo,
-      ]);
+      if (insertError) {
+        console.error("Add task error:", insertError);
+        setError(insertError.message);
+        return;
+      }
 
       setInput("");
+
+      await loadTodos();
     },
-    [input]
+    [input, currentUser, loadTodos]
   );
 
   // -------------------- CLAIM TODO --------------------
 
-  const claimTodo = useCallback((id: string) => {
-    setTodos((previousTodos) =>
-      previousTodos.map((todo) => {
-        if (todo.id !== id) return todo;
+  const claimTodo = useCallback(
+    async (id: string) => {
+      if (!currentUser) return;
 
-        if (todo.claimedBy !== null) return todo;
+      const { data, error: claimError } = await supabase
+        .from("todos")
+        .update({
+          claimed_by: currentUser.id,
+          claimed_by_name: currentUserName,
+          claimed_at: new Date().toISOString(),
+        })
+        .eq("id", id)
+        .is("claimed_by", null)
+        .select("id")
+        .maybeSingle();
 
-        return {
-          ...todo,
-          claimedBy: currentUser,
-          claimedAt: Date.now(),
-        };
-      })
-    );
-  }, [currentUser]);
+      if (claimError) {
+        console.error("Claim error:", claimError);
+        setError(claimError.message);
+        return;
+      }
+
+      if (!data) {
+        setError("This task has already been claimed.");
+      }
+
+      await loadTodos();
+    },
+    [currentUser, currentUserName, loadTodos]
+  );
 
   // -------------------- RELEASE TODO --------------------
 
-  const releaseTodo = useCallback((id: string) => {
-    setTodos((previousTodos) =>
-      previousTodos.map((todo) => {
-        if (
-          todo.id !== id ||
-          todo.claimedBy !== currentUser
-        ) {
-          return todo;
-        }
+  const releaseTodo = useCallback(
+    async (id: string) => {
+      if (!currentUser) return;
 
-        return {
-          ...todo,
-          claimedBy: null,
-          claimedAt: null,
-        };
-      })
-    );
-  }, [currentUser]);
+      const { error: releaseError } = await supabase
+        .from("todos")
+        .update({
+          claimed_by: null,
+          claimed_by_name: null,
+          claimed_at: null,
+        })
+        .eq("id", id)
+        .eq("claimed_by", currentUser.id);
+
+      if (releaseError) {
+        console.error("Release error:", releaseError);
+        setError(releaseError.message);
+        return;
+      }
+
+      await loadTodos();
+    },
+    [currentUser, loadTodos]
+  );
 
   // -------------------- CHECK / UNCHECK TODO --------------------
 
   const handleChange = useCallback(
-    (id: string) => {
-      setTodos((previousTodos) =>
-        previousTodos.map((todo) => {
-          if (todo.id !== id) return todo;
+    async (id: string) => {
+      if (!currentUser) return;
 
-          // Only the user who claimed the task can complete it.
-          if (todo.claimedBy !== currentUser) {
-            return todo;
-          }
+      const todo = todos.find((item) => item.id === id);
 
-          const newCheckedStatus = !todo.checked;
+      if (!todo || todo.claimedBy !== currentUser.id) {
+        return;
+      }
 
-          return {
-            ...todo,
-            checked: newCheckedStatus,
-            completed_at: newCheckedStatus
-              ? Date.now()
-              : null,
-          };
+      const newCheckedStatus = !todo.checked;
+
+      const { error: updateError } = await supabase
+        .from("todos")
+        .update({
+          checked: newCheckedStatus,
+          completed_at: newCheckedStatus
+            ? new Date().toISOString()
+            : null,
         })
-      );
+        .eq("id", id)
+        .eq("claimed_by", currentUser.id);
+
+      if (updateError) {
+        console.error("Update error:", updateError);
+        setError(updateError.message);
+        return;
+      }
+
+      await loadTodos();
     },
-    [currentUser]
+    [currentUser, todos, loadTodos]
   );
 
   // -------------------- DELETE TODO --------------------
 
   const deleteTodo = useCallback(
-    (id: string) => {
-      setTodos((previousTodos) =>
-        previousTodos.filter((todo) => {
-          if (todo.id !== id) return true;
+    async (id: string) => {
+      if (!currentUser) return;
 
-          // Do not delete another user's claimed task.
-          return (
-            todo.claimedBy !== null &&
-            todo.claimedBy !== currentUser
-          );
-        })
-      );
+      const todo = todos.find((item) => item.id === id);
+
+      if (!todo) return;
+
+      if (
+        todo.claimedBy !== null &&
+        todo.claimedBy !== currentUser.id
+      ) {
+        return;
+      }
+
+      const { error: deleteError } = await supabase
+        .from("todos")
+        .delete()
+        .eq("id", id);
+
+      if (deleteError) {
+        console.error("Delete error:", deleteError);
+        setError(deleteError.message);
+        return;
+      }
+
+      await loadTodos();
     },
-    [currentUser]
+    [currentUser, todos, loadTodos]
   );
 
   // -------------------- CLEAR COMPLETED --------------------
 
-  const clearCompleted = useCallback(() => {
-    setTodos((previousTodos) =>
-      previousTodos.filter((todo) => {
-        if (!todo.checked) return true;
+  const clearCompleted = useCallback(async () => {
+    if (!currentUser) return;
 
-        // Preserve completed tasks claimed by another user.
-        return (
-          todo.claimedBy !== null &&
-          todo.claimedBy !== currentUser
-        );
-      })
-    );
-  }, [currentUser]);
+    const deletableIds = todos
+      .filter(
+        (todo) =>
+          todo.checked &&
+          (
+            todo.claimedBy === null ||
+            todo.claimedBy === currentUser.id
+          )
+      )
+      .map((todo) => todo.id);
+
+    if (deletableIds.length === 0) return;
+
+    const { error: clearError } = await supabase
+      .from("todos")
+      .delete()
+      .in("id", deletableIds);
+
+    if (clearError) {
+      console.error("Clear error:", clearError);
+      setError(clearError.message);
+      return;
+    }
+
+    await loadTodos();
+  }, [currentUser, todos, loadTodos]);
 
   // -------------------- FILTER TODOS --------------------
 
@@ -272,33 +454,33 @@ const App: React.FC = () => {
     (todo) => todo.checked
   ).length;
 
-  const currentUserName =
-    users.find((user) => user.id === currentUser)?.name;
-
   // -------------------- UI --------------------
+
+  if (authLoading) {
+    return <LoadingText>Checking authentication...</LoadingText>;
+  }
+
+  if (!currentUser) {
+    return <Auth onAuthenticated={() => {}} />;
+  }
+
+  if (loading) {
+    return <LoadingText>Loading shared tasks...</LoadingText>;
+  }
 
   return (
     <Wrapper>
       <Title>My Todo List</Title>
 
-      <UserSection>
-        <label htmlFor="currentUser">
-          Current User:
-        </label>
+      {error && <ErrorMessage>{error}</ErrorMessage>}
 
-        <UserSelect
-          id="currentUser"
-          value={currentUser}
-          onChange={(event) =>
-            setCurrentUser(event.target.value)
-          }
-        >
-          {users.map((user) => (
-            <option key={user.id} value={user.id}>
-              {user.name}
-            </option>
-          ))}
-        </UserSelect>
+      <UserSection>
+        <CurrentUserText>
+          Logged in as: <strong>{currentUserName || "Loading profile..."}</strong>
+        </CurrentUserText>
+        <LogoutButton type="button" onClick={handleLogout}>
+          Logout
+        </LogoutButton>
       </UserSection>
 
       <Form onSubmit={addTodo}>
@@ -306,9 +488,7 @@ const App: React.FC = () => {
           type="text"
           placeholder="Enter a new task..."
           value={input}
-          onChange={(event) =>
-            setInput(event.target.value)
-          }
+          onChange={(event) => setInput(event.target.value)}
         />
 
         <Button type="submit">
@@ -342,15 +522,11 @@ const App: React.FC = () => {
       <List>
         {visibleTodos.map((todo) => {
           const isClaimedByCurrentUser =
-            todo.claimedBy === currentUser;
+            todo.claimedBy === currentUser.id;
 
           const isClaimedByOtherUser =
             todo.claimedBy !== null &&
-            todo.claimedBy !== currentUser;
-
-          const claimedUser = users.find(
-            (user) => user.id === todo.claimedBy
-          );
+            todo.claimedBy !== currentUser.id;
 
           return (
             <ListItem
@@ -390,7 +566,7 @@ const App: React.FC = () => {
 
                 {isClaimedByOtherUser && (
                   <ClaimStatus>
-                    Claimed by {claimedUser?.name ?? "Another user"}
+                    Claimed by {todo.claimedByName || "Another user"}
                   </ClaimStatus>
                 )}
 
@@ -417,9 +593,6 @@ const App: React.FC = () => {
         </ClearButton>
       </Footer>
 
-      <CurrentUserText>
-        Logged in as: {currentUserName}
-      </CurrentUserText>
     </Wrapper>
   );
 };
@@ -444,14 +617,18 @@ const Title = styled.h1`
 const UserSection = styled.div`
   display: flex;
   align-items: center;
+  justify-content: space-between;
   gap: 10px;
   margin-bottom: 20px;
 `;
 
-const UserSelect = styled.select`
-  padding: 8px;
+const LogoutButton = styled.button`
+  padding: 8px 14px;
+  background: #dc3545;
+  color: white;
+  border: none;
   border-radius: 5px;
-  border: 1px solid #ccc;
+  cursor: pointer;
 `;
 
 const Form = styled.form`
@@ -607,6 +784,18 @@ const CurrentUserText = styled.p`
   margin-top: 20px;
   text-align: center;
   color: #666;
+  font-size: 13px;
+`;
+
+const LoadingText = styled.p`
+  text-align: center;
+  margin-top: 80px;
+  font-family: Arial, sans-serif;
+`;
+
+const ErrorMessage = styled.p`
+  color: #b00000;
+  text-align: center;
   font-size: 13px;
 `;
 
