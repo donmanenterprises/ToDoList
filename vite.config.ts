@@ -15,10 +15,10 @@ export default defineConfig({
         enabled: true,
         type: "module",
       },
-      includeAssets: ["favicon.svg"],
+      includeAssets: ["icon.png"],
       manifest: {
-        name: "Todo List",
-        short_name: "Todo",
+        name: "Home Management",
+        short_name: "ToDo",
         description: "My personal task management application",
         theme_color: "#1565C0",
         background_color: "#ffffff",
@@ -27,8 +27,8 @@ export default defineConfig({
         icons: [
           {
             src: "/icon.png",
-            sizes: "any",
-            type: "image/png+xml",
+            sizes: "1024x1024",
+            type: "image/png",
             purpose: "any",
           },
         ],
