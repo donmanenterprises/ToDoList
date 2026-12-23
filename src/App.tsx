@@ -1,3 +1,4 @@
+
 import React, {
   useCallback,
   useEffect,
@@ -20,6 +21,12 @@ type Todo = {
   claimedBy: string | null;
   claimedAt: number | null;
   claimedByName: string | null;
+  list_id: string;
+};
+
+type ShoppingList = {
+  id: string;
+  name: string;
 };
 
 type Filter = "all" | "active" | "completed";
@@ -28,11 +35,25 @@ type SupabaseUser = {
   id: string;
 };
 
+// -------------------- WEB PUSH / VAPID HELPERS --------------------
+
+const getVapidPublicKey = (): string => {
+  return String(import.meta.env.VITE_VAPID_PUBLIC_KEY || "");
+};
+
+const urlBase64ToUint8Array = (base64String: string): Uint8Array => {
+  const padding = "=".repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding)
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+  const rawData = window.atob(base64);
+  return Uint8Array.from([...rawData].map((character) => character.charCodeAt(0)));
+};
+
 // -------------------- DATE CONVERSION --------------------
 
 const toTimestamp = (value: string | null): number | null => {
   if (!value) return null;
-
   return new Date(value).getTime();
 };
 
@@ -56,9 +77,11 @@ const sortTodos = (todos: Todo[]): Todo[] => {
 
 const App: React.FC = () => {
   const [todos, setTodos] = useState<Todo[]>([]);
+  const [shoppingLists, setShoppingLists] = useState<ShoppingList[]>([]);
+  const [selectedListId, setSelectedListId] = useState("");
+  const [newListName, setNewListName] = useState("");
 
   const [input, setInput] = useState("");
-
   const [filter, setFilter] = useState<Filter>("all");
 
   const [currentUser, setCurrentUser] =
@@ -69,6 +92,8 @@ const App: React.FC = () => {
   const [loading, setLoading] = useState(true);
 
   const [error, setError] = useState("");
+  const [notificationStatus, setNotificationStatus] = useState("");
+  const [notificationLoading, setNotificationLoading] = useState(false);
 
   // -------------------- AUTHENTICATION --------------------
 
@@ -153,6 +178,32 @@ const App: React.FC = () => {
     };
   }, [currentUser]);
 
+  // -------------------- LOAD SHOPPING LISTS --------------------
+
+  const loadShoppingLists = useCallback(async () => {
+    const { data, error: listsError } = await supabase
+      .from("shopping_lists")
+      .select("id, name")
+      .order("name", { ascending: true });
+
+    if (listsError) {
+      console.error("Shopping list loading error:", listsError);
+      setError(listsError.message);
+      return;
+    }
+
+    const lists: ShoppingList[] = data || [];
+    setShoppingLists(lists);
+
+    setSelectedListId((currentId) => {
+      if (currentId && lists.some((list) => list.id === currentId)) {
+        return currentId;
+      }
+
+      return lists.find((list) => list.name === "General")?.id || lists[0]?.id || "";
+    });
+  }, []);
+
   // -------------------- LOAD TODOS --------------------
 
   const loadTodos = useCallback(async () => {
@@ -179,6 +230,7 @@ const App: React.FC = () => {
       claimedBy: todo.claimed_by,
       claimedAt: toTimestamp(todo.claimed_at),
       claimedByName: todo.claimed_by_name ?? null,
+      list_id: todo.list_id,
     }));
 
     setTodos(mappedTodos);
@@ -192,13 +244,13 @@ const App: React.FC = () => {
 
     const initializeTodos = async () => {
       setLoading(true);
+      await loadShoppingLists();
       await loadTodos();
       setLoading(false);
     };
 
     initializeTodos();
-
-  }, [currentUser, loadTodos]);
+  }, [currentUser, loadShoppingLists, loadTodos]);
 
   // -------------------- REALTIME SYNCHRONIZATION --------------------
 
@@ -218,12 +270,106 @@ const App: React.FC = () => {
           loadTodos();
         }
       )
+      .on(
+        "postgres_changes",
+        { event: "*", schema: "public", table: "shopping_lists" },
+        () => {
+          loadShoppingLists();
+        }
+      )
       .subscribe();
 
     return () => {
       supabase.removeChannel(channel);
     };
-  }, [currentUser, loadTodos]);
+  }, [currentUser, loadTodos, loadShoppingLists]);
+
+  // -------------------- ENABLE PUSH NOTIFICATIONS --------------------
+
+  const enableNotifications = async () => {
+    if (!currentUser) return;
+
+    setNotificationLoading(true);
+    setNotificationStatus("");
+
+    try {
+      if (
+        !("serviceWorker" in navigator) ||
+        !("PushManager" in window) ||
+        !("Notification" in window)
+      ) {
+        throw new Error("Push notifications are not supported by this browser.");
+      }
+
+      const vapidPublicKey = getVapidPublicKey();
+
+      if (!vapidPublicKey) {
+        throw new Error(
+          "VITE_VAPID_PUBLIC_KEY is missing. Add your VAPID public key to .env.local and restart the app."
+        );
+      }
+
+      const permission = await Notification.requestPermission();
+
+      if (permission !== "granted") {
+        throw new Error(
+          "Notification permission was not granted. Please allow notifications in your browser settings."
+        );
+      }
+
+      const registration = await navigator.serviceWorker.ready;
+
+      let pushSubscription = await registration.pushManager.getSubscription();
+
+      if (!pushSubscription) {
+        pushSubscription = await registration.pushManager.subscribe({
+          userVisibleOnly: true,
+          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource,
+        });
+      }
+
+      const subscriptionJson = pushSubscription.toJSON();
+      const endpoint = subscriptionJson.endpoint;
+      const p256dh = subscriptionJson.keys?.p256dh;
+      const auth = subscriptionJson.keys?.auth;
+
+      if (!endpoint || !p256dh || !auth) {
+        throw new Error(
+          "The browser returned an incomplete push subscription. Please try again."
+        );
+      }
+
+      const { data: existingSubscription, error: lookupError } = await supabase
+        .from("push_subscriptions")
+        .select("id")
+        .eq("endpoint", endpoint)
+        .maybeSingle();
+
+      if (lookupError) throw lookupError;
+
+      if (!existingSubscription) {
+        const { error: saveError } = await supabase
+          .from("push_subscriptions")
+          .insert({
+            user_id: currentUser.id,
+            endpoint,
+            p256dh,
+            auth,
+          });
+
+        if (saveError) throw saveError;
+      }
+
+      setNotificationStatus("Notifications enabled on this device.");
+    } catch (err) {
+      console.error("Enable notifications error:", err);
+      setNotificationStatus(
+        err instanceof Error ? err.message : "Unable to enable notifications."
+      );
+    } finally {
+      setNotificationLoading(false);
+    }
+  };
 
   // -------------------- LOGOUT --------------------
 
@@ -247,11 +393,18 @@ const App: React.FC = () => {
 
       if (!trimmedInput) return;
 
+      if (!selectedListId) {
+        setError("Create or select a shopping list first.");
+        return;
+      }
+
       const { error: insertError } = await supabase
         .from("todos")
         .insert({
           label: trimmedInput,
           checked: false,
+          list_id: selectedListId,
+          created_by: currentUser.id,
         });
 
       if (insertError) {
@@ -261,10 +414,9 @@ const App: React.FC = () => {
       }
 
       setInput("");
-
       await loadTodos();
     },
-    [input, currentUser, loadTodos]
+    [input, currentUser, selectedListId, loadTodos]
   );
 
   // -------------------- CLAIM TODO --------------------
@@ -404,6 +556,7 @@ const App: React.FC = () => {
     const deletableIds = todos
       .filter(
         (todo) =>
+          todo.list_id === selectedListId &&
           todo.checked &&
           (
             todo.claimedBy === null ||
@@ -426,33 +579,159 @@ const App: React.FC = () => {
     }
 
     await loadTodos();
-  }, [currentUser, todos, loadTodos]);
+  }, [currentUser, todos, selectedListId, loadTodos]);
 
   // -------------------- FILTER TODOS --------------------
 
+  const selectedListTodos = useMemo(
+    () => todos.filter((todo) => todo.list_id === selectedListId),
+    [todos, selectedListId]
+  );
+
   const visibleTodos = useMemo(() => {
-    let filteredTodos = todos;
+    let filteredTodos = selectedListTodos;
 
     if (filter === "active") {
-      filteredTodos = todos.filter((todo) => !todo.checked);
+      filteredTodos = selectedListTodos.filter((todo) => !todo.checked);
     }
 
     if (filter === "completed") {
-      filteredTodos = todos.filter((todo) => todo.checked);
+      filteredTodos = selectedListTodos.filter((todo) => todo.checked);
     }
 
     return sortTodos(filteredTodos);
-  }, [todos, filter]);
+  }, [selectedListTodos, filter]);
 
-  // -------------------- COUNTS --------------------
+  const activeCount = selectedListTodos.filter((todo) => !todo.checked).length;
+  const completedCount = selectedListTodos.filter((todo) => todo.checked).length;
 
-  const activeCount = todos.filter(
-    (todo) => !todo.checked
-  ).length;
+  // -------------------- SHOPPING LIST ACTIONS --------------------
 
-  const completedCount = todos.filter(
-    (todo) => todo.checked
-  ).length;
+  const createShoppingList = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    const name = newListName.trim();
+
+    if (!name || !currentUser) return;
+
+    const { data, error: createError } = await supabase
+      .from("shopping_lists")
+      .insert({ name, created_by: currentUser.id })
+      .select("id, name")
+      .single();
+
+    if (createError) {
+      setError(
+        createError.code === "23505"
+          ? "A list with that name already exists."
+          : createError.message
+      );
+      return;
+    }
+
+    setShoppingLists((current) =>
+      [...current, data].sort((a, b) => a.name.localeCompare(b.name))
+    );
+
+    setSelectedListId(data.id);
+    setNewListName("");
+    setFilter("all");
+    setError("");
+  };
+
+  const renameShoppingList = async () => {
+    const selectedList = shoppingLists.find(
+      (list) => list.id === selectedListId
+    );
+
+    if (!selectedList) return;
+
+    const proposedName = window.prompt(
+      "Enter the new list name:",
+      selectedList.name
+    );
+
+    if (proposedName === null) return;
+
+    const name = proposedName.trim();
+
+    if (!name) {
+      setError("List name cannot be empty.");
+      return;
+    }
+
+    const { data, error: renameError } = await supabase
+      .from("shopping_lists")
+      .update({ name })
+      .eq("id", selectedList.id)
+      .select("id, name")
+      .single();
+
+    if (renameError) {
+      setError(
+        renameError.code === "23505"
+          ? "A list with that name already exists."
+          : renameError.message
+      );
+      return;
+    }
+
+    setShoppingLists((current) =>
+      current
+        .map((list) => list.id === data.id ? data : list)
+        .sort((a, b) => a.name.localeCompare(b.name))
+    );
+
+    setError("");
+  };
+
+  const deleteShoppingList = async () => {
+    const selectedList = shoppingLists.find(
+      (list) => list.id === selectedListId
+    );
+
+    if (!selectedList) return;
+
+    if (selectedList.name === "General") {
+      setError("The General list cannot be deleted.");
+      return;
+    }
+
+    if (todos.some((todo) => todo.list_id === selectedList.id)) {
+      setError(
+        "This list still contains items. Delete its items before deleting the list."
+      );
+      return;
+    }
+
+    if (!window.confirm(`Delete the empty list '${selectedList.name}'?`)) {
+      return;
+    }
+
+    const { error: deleteListError } = await supabase
+      .from("shopping_lists")
+      .delete()
+      .eq("id", selectedList.id);
+
+    if (deleteListError) {
+      setError(deleteListError.message);
+      return;
+    }
+
+    const remaining = shoppingLists.filter(
+      (list) => list.id !== selectedList.id
+    );
+
+    setShoppingLists(remaining);
+
+    setSelectedListId(
+      remaining.find((list) => list.name === "General")?.id ||
+      remaining[0]?.id ||
+      ""
+    );
+
+    setError("");
+  };
 
   // -------------------- UI --------------------
 
@@ -470,7 +749,7 @@ const App: React.FC = () => {
 
   return (
     <Wrapper>
-      <Title>My Todo List</Title>
+      <Title>Grocery Shopping Lists</Title>
 
       {error && <ErrorMessage>{error}</ErrorMessage>}
 
@@ -478,10 +757,80 @@ const App: React.FC = () => {
         <CurrentUserText>
           Logged in as: <strong>{currentUserName || "Loading profile..."}</strong>
         </CurrentUserText>
+
+        <NotificationButton
+          type="button"
+          onClick={enableNotifications}
+          disabled={notificationLoading}
+        >
+          {notificationLoading ? "Enabling..." : "Enable Notifications"}
+        </NotificationButton>
+
         <LogoutButton type="button" onClick={handleLogout}>
           Logout
         </LogoutButton>
       </UserSection>
+
+      {notificationStatus && (
+        <NotificationStatus>{notificationStatus}</NotificationStatus>
+      )}
+
+      <SectionHeading>Shopping Lists</SectionHeading>
+
+      <ListTabs>
+        {shoppingLists.map((list) => (
+          <ListTab
+            key={list.id}
+            type="button"
+            $active={selectedListId === list.id}
+            onClick={() => {
+              setSelectedListId(list.id);
+              setFilter("all");
+              setError("");
+            }}
+          >
+            {list.name} ({todos.filter((todo) => todo.list_id === list.id).length})
+          </ListTab>
+        ))}
+      </ListTabs>
+
+      <ListManagement>
+        <NewListForm onSubmit={createShoppingList}>
+          <Input
+            type="text"
+            placeholder="New store/list name"
+            value={newListName}
+            onChange={(event) => setNewListName(event.target.value)}
+          />
+
+          <Button type="submit">Add List</Button>
+        </NewListForm>
+
+        <ListManagementActions>
+          <SmallActionButton
+            type="button"
+            onClick={renameShoppingList}
+            disabled={!selectedListId}
+          >
+            Rename
+          </SmallActionButton>
+
+          <SmallActionButton
+            type="button"
+            onClick={deleteShoppingList}
+            disabled={
+              !selectedListId ||
+              shoppingLists.find((list) => list.id === selectedListId)?.name === "General"
+            }
+          >
+            Delete List
+          </SmallActionButton>
+        </ListManagementActions>
+      </ListManagement>
+
+      <SectionHeading>
+        {shoppingLists.find((list) => list.id === selectedListId)?.name || "Selected list"} Items
+      </SectionHeading>
 
       <Form onSubmit={addTodo}>
         <Input
@@ -491,9 +840,7 @@ const App: React.FC = () => {
           onChange={(event) => setInput(event.target.value)}
         />
 
-        <Button type="submit">
-          Add Task
-        </Button>
+        <Button type="submit">Add Task</Button>
       </Form>
 
       <FilterContainer>
@@ -501,7 +848,7 @@ const App: React.FC = () => {
           active={filter === "all"}
           onClick={() => setFilter("all")}
         >
-          All ({todos.length})
+          All ({selectedListTodos.length})
         </FilterButton>
 
         <FilterButton
@@ -549,17 +896,13 @@ const App: React.FC = () => {
 
               <TaskActions>
                 {todo.claimedBy === null && (
-                  <ClaimButton
-                    onClick={() => claimTodo(todo.id)}
-                  >
+                  <ClaimButton onClick={() => claimTodo(todo.id)}>
                     Claim
                   </ClaimButton>
                 )}
 
                 {isClaimedByCurrentUser && (
-                  <ReleaseButton
-                    onClick={() => releaseTodo(todo.id)}
-                  >
+                  <ReleaseButton onClick={() => releaseTodo(todo.id)}>
                     Release
                   </ReleaseButton>
                 )}
@@ -571,9 +914,7 @@ const App: React.FC = () => {
                 )}
 
                 {!isClaimedByOtherUser && (
-                  <DeleteButton
-                    onClick={() => deleteTodo(todo.id)}
-                  >
+                  <DeleteButton onClick={() => deleteTodo(todo.id)}>
                     Delete
                   </DeleteButton>
                 )}
@@ -592,7 +933,6 @@ const App: React.FC = () => {
           Clear Completed
         </ClearButton>
       </Footer>
-
     </Wrapper>
   );
 };
@@ -620,6 +960,23 @@ const UserSection = styled.div`
   justify-content: space-between;
   gap: 10px;
   margin-bottom: 20px;
+`;
+
+const NotificationButton = styled.button`
+  padding: 8px 12px;
+  background: #1565c0;
+  color: white;
+  border: none;
+  border-radius: 5px;
+  cursor: pointer;
+  &:disabled { opacity: 0.6; cursor: not-allowed; }
+`;
+
+const NotificationStatus = styled.p`
+  margin: 8px 0 16px;
+  color: #444;
+  text-align: center;
+  font-size: 13px;
 `;
 
 const LogoutButton = styled.button`
@@ -672,6 +1029,54 @@ const FilterButton = styled.button<{ active: boolean }>`
 
   color: ${({ active }) =>
     active ? "#ffffff" : "#333333"};
+`;
+
+const SectionHeading = styled.h3`
+  margin: 18px 0 10px;
+  color: #333;
+`;
+
+const ListTabs = styled.div`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 12px;
+`;
+
+const ListTab = styled.button<{ $active: boolean }>`
+  padding: 8px 13px;
+  border: 1px solid ${({ $active }) => $active ? "#007bff" : "#ccc"};
+  border-radius: 18px;
+  background: ${({ $active }) => $active ? "#007bff" : "#f5f5f5"};
+  color: ${({ $active }) => $active ? "#fff" : "#333"};
+  cursor: pointer;
+`;
+
+const ListManagement = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+  margin-bottom: 18px;
+`;
+
+const NewListForm = styled.form`
+  display: flex;
+  gap: 8px;
+`;
+
+const ListManagementActions = styled.div`
+  display: flex;
+  gap: 8px;
+`;
+
+const SmallActionButton = styled.button`
+  padding: 6px 10px;
+  background: #eeeeee;
+  color: #333;
+  border: 1px solid #ccc;
+  border-radius: 5px;
+  cursor: pointer;
+  &:disabled { opacity: 0.5; cursor: not-allowed; }
 `;
 
 const List = styled.ul`
