@@ -1194,7 +1194,9 @@ const ListItem = styled.li<{
   border-radius: 6px;
 
   background-color: ${({ $checked, $claimed }) =>
-    $checked || $claimed ? "#ffcccc" : "#ccffcc"};
+    $checked || $claimed
+    ? "rgba(255, 0, 0, 0.25)"
+    : "rgba(0, 128, 0, 0.25)"};
 
   border: 1px solid
     ${({ $checked, $claimed }) =>
