@@ -35,7 +35,7 @@ type SupabaseUser = {
   id: string;
 };
 
-// -------------------- WEB PUSH / VAPID HELPERS --------------------
+// -------------------- WEB PUSH HELPERS --------------------
 
 const getVapidPublicKey = (): string => {
   return String(import.meta.env.VITE_VAPID_PUBLIC_KEY || "");
@@ -47,7 +47,10 @@ const urlBase64ToUint8Array = (base64String: string): Uint8Array => {
     .replace(/-/g, "+")
     .replace(/_/g, "/");
   const rawData = window.atob(base64);
-  return Uint8Array.from([...rawData].map((character) => character.charCodeAt(0)));
+
+  return Uint8Array.from(
+    [...rawData].map((character) => character.charCodeAt(0))
+  );
 };
 
 // -------------------- DATE CONVERSION --------------------
@@ -85,6 +88,8 @@ const App: React.FC = () => {
   const [isRenamingList, setIsRenamingList] = useState(false);
   const [renameListName, setRenameListName] = useState("");
 
+  const [menuOpen, setMenuOpen] = useState(false);
+
   const [input, setInput] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -112,9 +117,7 @@ const App: React.FC = () => {
           error: sessionError,
         } = await supabase.auth.getSession();
 
-        if (sessionError) {
-          throw sessionError;
-        }
+        if (sessionError) throw sessionError;
 
         if (mounted) {
           setCurrentUser(session?.user ? { id: session.user.id } : null);
@@ -122,6 +125,7 @@ const App: React.FC = () => {
         }
       } catch (err) {
         console.error("Authentication error:", err);
+
         if (mounted) {
           setError("Unable to check your login session.");
           setAuthLoading(false);
@@ -165,9 +169,11 @@ const App: React.FC = () => {
 
       if (profileError) {
         console.error("Profile loading error:", profileError.message);
+
         if (mounted) {
           setCurrentUserName("User");
         }
+
         return;
       }
 
@@ -183,7 +189,7 @@ const App: React.FC = () => {
     };
   }, [currentUser]);
 
-  // -------------------- CHECK EXISTING PUSH SUBSCRIPTION --------------------
+  // -------------------- CHECK PUSH SUBSCRIPTION --------------------
 
   useEffect(() => {
     if (!currentUser) {
@@ -208,9 +214,7 @@ const App: React.FC = () => {
           await registration.pushManager.getSubscription();
 
         if (!subscription) {
-          if (mounted) {
-            setNotificationsEnabled(false);
-          }
+          if (mounted) setNotificationsEnabled(false);
           return;
         }
 
@@ -221,9 +225,7 @@ const App: React.FC = () => {
           .eq("user_id", currentUser.id)
           .maybeSingle();
 
-        if (lookupError) {
-          throw lookupError;
-        }
+        if (lookupError) throw lookupError;
 
         if (mounted) {
           setNotificationsEnabled(!!data);
@@ -266,17 +268,18 @@ const App: React.FC = () => {
         return currentId;
       }
 
-      return lists.find((list) => list.name === "General")?.id || lists[0]?.id || "";
+      return (
+        lists.find((list) => list.name === "General")?.id ||
+        lists[0]?.id ||
+        ""
+      );
     });
   }, []);
 
   // -------------------- LOAD TODOS --------------------
 
   const loadTodos = useCallback(async () => {
-    const {
-      data,
-      error: fetchError,
-    } = await supabase
+    const { data, error: fetchError } = await supabase
       .from("todos")
       .select("*")
       .order("created_at", { ascending: true });
@@ -312,6 +315,7 @@ const App: React.FC = () => {
 
     const initializeTodos = async () => {
       setLoading(true);
+
       await loadShoppingLists();
       await loadTodos();
 
@@ -327,7 +331,7 @@ const App: React.FC = () => {
     };
   }, [currentUser, loadShoppingLists, loadTodos]);
 
-  // -------------------- REALTIME SYNCHRONIZATION --------------------
+  // -------------------- REALTIME --------------------
 
   useEffect(() => {
     if (!currentUser) return;
@@ -341,16 +345,16 @@ const App: React.FC = () => {
           schema: "public",
           table: "todos",
         },
-        () => {
-          loadTodos();
-        }
+        () => loadTodos()
       )
       .on(
         "postgres_changes",
-        { event: "*", schema: "public", table: "shopping_lists" },
-        () => {
-          loadShoppingLists();
-        }
+        {
+          event: "*",
+          schema: "public",
+          table: "shopping_lists",
+        },
+        () => loadShoppingLists()
       )
       .subscribe((status, err) => {
         console.log("Supabase Realtime status:", status);
@@ -365,7 +369,7 @@ const App: React.FC = () => {
     };
   }, [currentUser, loadTodos, loadShoppingLists]);
 
-  // -------------------- ENABLE PUSH NOTIFICATIONS --------------------
+  // -------------------- ENABLE NOTIFICATIONS --------------------
 
   const enableNotifications = async () => {
     if (!currentUser) return;
@@ -379,7 +383,9 @@ const App: React.FC = () => {
         !("PushManager" in window) ||
         !("Notification" in window)
       ) {
-        throw new Error("Push notifications are not supported by this browser.");
+        throw new Error(
+          "Push notifications are not supported by this browser."
+        );
       }
 
       const vapidPublicKey = getVapidPublicKey();
@@ -406,7 +412,9 @@ const App: React.FC = () => {
       if (!pushSubscription) {
         pushSubscription = await registration.pushManager.subscribe({
           userVisibleOnly: true,
-          applicationServerKey: urlBase64ToUint8Array(vapidPublicKey) as BufferSource,
+          applicationServerKey: urlBase64ToUint8Array(
+            vapidPublicKey
+          ) as BufferSource,
         });
       }
 
@@ -469,6 +477,8 @@ const App: React.FC = () => {
   // -------------------- LOGOUT --------------------
 
   const handleLogout = async () => {
+    setMenuOpen(false);
+
     const { error: signOutError } = await supabase.auth.signOut();
 
     if (signOutError) {
@@ -582,9 +592,7 @@ const App: React.FC = () => {
 
       const todo = todos.find((item) => item.id === id);
 
-      if (!todo || todo.claimedBy !== currentUser.id) {
-        return;
-      }
+      if (!todo || todo.claimedBy !== currentUser.id) return;
 
       const newCheckedStatus = !todo.checked;
 
@@ -697,12 +705,19 @@ const App: React.FC = () => {
     return sortTodos(filteredTodos);
   }, [selectedListTodos, filter]);
 
-  const activeCount = selectedListTodos.filter((todo) => !todo.checked).length;
-  const completedCount = selectedListTodos.filter((todo) => todo.checked).length;
+  const activeCount = selectedListTodos.filter(
+    (todo) => !todo.checked
+  ).length;
+
+  const completedCount = selectedListTodos.filter(
+    (todo) => todo.checked
+  ).length;
 
   // -------------------- SHOPPING LIST ACTIONS --------------------
 
-  const createShoppingList = async (event: React.FormEvent<HTMLFormElement>) => {
+  const createShoppingList = async (
+    event: React.FormEvent<HTMLFormElement>
+  ) => {
     event.preventDefault();
 
     const name = newListName.trim();
@@ -752,7 +767,9 @@ const App: React.FC = () => {
     setRenameListName("");
   };
 
-  const renameShoppingList = async (event: React.FormEvent<HTMLFormElement>) => {
+  const renameShoppingList = async (
+    event: React.FormEvent<HTMLFormElement>
+  ) => {
     event.preventDefault();
 
     const selectedList = shoppingLists.find(
@@ -860,237 +877,298 @@ const App: React.FC = () => {
   }
 
   return (
-    <Wrapper>
-      <Title>పొట్ట తిప్పలు</Title>
-
-      {error && <ErrorMessage>{error}</ErrorMessage>}
-
-      <UserSection>
-        <CurrentUserText>
-          Logged in as: <strong>{currentUserName || "Loading profile..."}</strong>
-        </CurrentUserText>
-
-        {!notificationsEnabled && (
-          <NotificationButton
-            type="button"
-            onClick={enableNotifications}
-            disabled={notificationLoading}
-          >
-            {notificationLoading ? "Enabling..." : "Enable Notifications"}
-          </NotificationButton>
-        )}
-
-        <LogoutButton type="button" onClick={handleLogout}>
-          Logout
-        </LogoutButton>
-      </UserSection>
-
-      {notificationStatus && (
-        <NotificationStatus>{notificationStatus}</NotificationStatus>
+    <>
+      {menuOpen && (
+        <MenuBackdrop onClick={() => setMenuOpen(false)} />
       )}
 
-      <ShoppingListsHeading>
-        <SectionHeading>Shopping Lists</SectionHeading>
+      <SideMenu $open={menuOpen}>
+        <SideMenuHeader>
+          <SideMenuTitle>Account</SideMenuTitle>
 
-        <ToggleListManagerButton
-          type="button"
-          onClick={() => {
-            setListManagerOpen((open) => !open);
-            setIsRenamingList(false);
-            setError("");
-          }}
-          aria-expanded={listManagerOpen}
-          aria-label={listManagerOpen ? "Close shopping list management" : "Open shopping list management"}
-        >
-          {listManagerOpen ? "−" : "+"}
-        </ToggleListManagerButton>
-      </ShoppingListsHeading>
-
-      <ListTabs>
-        {shoppingLists.map((list) => (
-          <ListTab
-            key={list.id}
+          <CloseMenuButton
             type="button"
-            $active={selectedListId === list.id}
-            onClick={() => {
-              setSelectedListId(list.id);
-              setFilter("all");
-              setError("");
-              setIsRenamingList(false);
-            }}
+            onClick={() => setMenuOpen(false)}
+            aria-label="Close menu"
           >
-            {list.name} ({todos.filter((todo) => todo.list_id === list.id).length})
-          </ListTab>
-        ))}
-      </ListTabs>
+            ×
+          </CloseMenuButton>
+        </SideMenuHeader>
 
-      {listManagerOpen && (
-        <ListManagement>
-          <NewListForm onSubmit={createShoppingList}>
-            <Input
-              type="text"
-              placeholder="New store/list name"
-              value={newListName}
-              onChange={(event) => setNewListName(event.target.value)}
-            />
+        <UserProfile>
+          <UserAvatar>
+            {(currentUserName || "U").charAt(0).toUpperCase()}
+          </UserAvatar>
 
-            <Button type="submit" disabled={!newListName.trim()}>
-              Add List
-            </Button>
-          </NewListForm>
+          <UserDetails>
+            <UserName>
+              {currentUserName || "Loading profile..."}
+            </UserName>
+            <UserLabel>Logged in</UserLabel>
+          </UserDetails>
+        </UserProfile>
 
-          <ListManagementActions>
-            <SmallActionButton
+        <MenuDivider />
+
+        <MenuLogoutButton
+          type="button"
+          onClick={handleLogout}
+        >
+          <span>↪</span>
+          Logout
+        </MenuLogoutButton>
+      </SideMenu>
+
+      <Wrapper>
+        <TopBar>
+          <Title>పొట్ట తిప్పలు</Title>
+
+          <MenuToggleButton
+            type="button"
+            onClick={() => setMenuOpen(true)}
+            aria-label="Open side menu"
+          >
+            ☰
+          </MenuToggleButton>
+        </TopBar>
+
+        {error && <ErrorMessage>{error}</ErrorMessage>}
+
+        <NotificationArea>
+          {!notificationsEnabled && (
+            <NotificationButton
               type="button"
-              onClick={startRenamingList}
-              disabled={!selectedListId}
+              onClick={enableNotifications}
+              disabled={notificationLoading}
             >
-              Rename
-            </SmallActionButton>
+              {notificationLoading
+                ? "Enabling..."
+                : "Enable Notifications"}
+            </NotificationButton>
+          )}
 
-            <SmallActionButton
+          {notificationStatus && (
+            <NotificationStatus>
+              {notificationStatus}
+            </NotificationStatus>
+          )}
+        </NotificationArea>
+
+        <ShoppingListsHeading>
+          <SectionHeading>Shopping Lists</SectionHeading>
+
+          <ToggleListManagerButton
+            type="button"
+            onClick={() => {
+              setListManagerOpen((open) => !open);
+              setIsRenamingList(false);
+              setError("");
+            }}
+            aria-expanded={listManagerOpen}
+            aria-label={
+              listManagerOpen
+                ? "Close shopping list management"
+                : "Open shopping list management"
+            }
+          >
+            {listManagerOpen ? "−" : "+"}
+          </ToggleListManagerButton>
+        </ShoppingListsHeading>
+
+        <ListTabs>
+          {shoppingLists.map((list) => (
+            <ListTab
+              key={list.id}
               type="button"
-              onClick={deleteShoppingList}
-              disabled={
-                !selectedListId ||
-                shoppingLists.find((list) => list.id === selectedListId)?.name === "General"
-              }
+              $active={selectedListId === list.id}
+              onClick={() => {
+                setSelectedListId(list.id);
+                setFilter("all");
+                setError("");
+                setIsRenamingList(false);
+              }}
             >
-              Delete List
-            </SmallActionButton>
-          </ListManagementActions>
+              {list.name} (
+                {todos.filter((todo) => todo.list_id === list.id).length}
+              )
+            </ListTab>
+          ))}
+        </ListTabs>
 
-          {isRenamingList && (
-            <RenameListForm onSubmit={renameShoppingList}>
+        {listManagerOpen && (
+          <ListManagement>
+            <NewListForm onSubmit={createShoppingList}>
               <Input
                 type="text"
-                placeholder="Enter new list name"
-                value={renameListName}
-                onChange={(event) => setRenameListName(event.target.value)}
-                autoFocus
+                placeholder="New store/list name"
+                value={newListName}
+                onChange={(event) => setNewListName(event.target.value)}
               />
 
-              <Button type="submit" disabled={!renameListName.trim()}>
-                Save
+              <Button type="submit" disabled={!newListName.trim()}>
+                Add List
               </Button>
+            </NewListForm>
+
+            <ListManagementActions>
+              <SmallActionButton
+                type="button"
+                onClick={startRenamingList}
+                disabled={!selectedListId}
+              >
+                Rename
+              </SmallActionButton>
 
               <SmallActionButton
                 type="button"
-                onClick={cancelRenamingList}
+                onClick={deleteShoppingList}
+                disabled={
+                  !selectedListId ||
+                  shoppingLists.find(
+                    (list) => list.id === selectedListId
+                  )?.name === "General"
+                }
               >
-                Cancel
+                Delete List
               </SmallActionButton>
-            </RenameListForm>
-          )}
-        </ListManagement>
-      )}
+            </ListManagementActions>
 
-      <SectionHeading>
-        {shoppingLists.find((list) => list.id === selectedListId)?.name || "Selected list"} Items
-      </SectionHeading>
-
-      <Form onSubmit={addTodo}>
-        <Input
-          type="text"
-          placeholder="Enter a new item..."
-          value={input}
-          onChange={(event) => setInput(event.target.value)}
-        />
-
-        <Button type="submit">Add Item</Button>
-      </Form>
-
-      <FilterContainer>
-        <FilterButton
-          active={filter === "all"}
-          onClick={() => setFilter("all")}
-        >
-          All ({selectedListTodos.length})
-        </FilterButton>
-
-        <FilterButton
-          active={filter === "active"}
-          onClick={() => setFilter("active")}
-        >
-          Active ({activeCount})
-        </FilterButton>
-
-        <FilterButton
-          active={filter === "completed"}
-          onClick={() => setFilter("completed")}
-        >
-          Completed ({completedCount})
-        </FilterButton>
-      </FilterContainer>
-
-      <List>
-        {visibleTodos.map((todo) => {
-          const isClaimedByCurrentUser =
-            todo.claimedBy === currentUser.id;
-
-          const isClaimedByOtherUser =
-            todo.claimedBy !== null &&
-            todo.claimedBy !== currentUser.id;
-
-          return (
-            <ListItem
-              key={todo.id}
-              $checked={todo.checked}
-              $claimed={todo.claimedBy !== null}
-            >
-              <TaskContent>
-                <Checkbox
-                  type="checkbox"
-                  checked={todo.checked}
-                  disabled={!isClaimedByCurrentUser}
-                  onChange={() => handleChange(todo.id)}
+            {isRenamingList && (
+              <RenameListForm onSubmit={renameShoppingList}>
+                <Input
+                  type="text"
+                  placeholder="Enter new list name"
+                  value={renameListName}
+                  onChange={(event) =>
+                    setRenameListName(event.target.value)
+                  }
+                  autoFocus
                 />
 
-                <TaskLabel $checked={todo.checked}>
-                  {todo.label}
-                </TaskLabel>
-              </TaskContent>
+                <Button type="submit" disabled={!renameListName.trim()}>
+                  Save
+                </Button>
 
-              <TaskActions>
-                {todo.claimedBy === null && (
-                  <ClaimButton onClick={() => claimTodo(todo.id)}>
-                    Claim
-                  </ClaimButton>
-                )}
+                <SmallActionButton
+                  type="button"
+                  onClick={cancelRenamingList}
+                >
+                  Cancel
+                </SmallActionButton>
+              </RenameListForm>
+            )}
+          </ListManagement>
+        )}
 
-                {isClaimedByCurrentUser && (
-                  <ReleaseButton onClick={() => releaseTodo(todo.id)}>
-                    Release
-                  </ReleaseButton>
-                )}
+        <SectionHeading>
+          {shoppingLists.find(
+            (list) => list.id === selectedListId
+          )?.name || "Selected list"} Items
+        </SectionHeading>
 
-                {isClaimedByOtherUser && (
-                  <ClaimStatus>
-                    Claimed by {todo.claimedByName || "Another user"}
-                  </ClaimStatus>
-                )}
+        <Form onSubmit={addTodo}>
+          <Input
+            type="text"
+            placeholder="Enter a new item..."
+            value={input}
+            onChange={(event) => setInput(event.target.value)}
+          />
 
-                {!isClaimedByOtherUser && (
-                  <DeleteButton onClick={() => deleteTodo(todo.id)}>
-                    Delete
-                  </DeleteButton>
-                )}
-              </TaskActions>
-            </ListItem>
-          );
-        })}
-      </List>
+          <Button type="submit">Add Item</Button>
+        </Form>
 
-      <Footer>
-        <span>
-          {activeCount} active / {completedCount} completed
-        </span>
+        <FilterContainer>
+          <FilterButton
+            active={filter === "all"}
+            onClick={() => setFilter("all")}
+          >
+            All ({selectedListTodos.length})
+          </FilterButton>
 
-        <ClearButton onClick={clearCompleted}>
-          Clear Completed
-        </ClearButton>
-      </Footer>
-    </Wrapper>
+          <FilterButton
+            active={filter === "active"}
+            onClick={() => setFilter("active")}
+          >
+            Active ({activeCount})
+          </FilterButton>
+
+          <FilterButton
+            active={filter === "completed"}
+            onClick={() => setFilter("completed")}
+          >
+            Completed ({completedCount})
+          </FilterButton>
+        </FilterContainer>
+
+        <List>
+          {visibleTodos.map((todo) => {
+            const isClaimedByCurrentUser =
+              todo.claimedBy === currentUser.id;
+
+            const isClaimedByOtherUser =
+              todo.claimedBy !== null &&
+              todo.claimedBy !== currentUser.id;
+
+            return (
+              <ListItem
+                key={todo.id}
+                $checked={todo.checked}
+                $claimed={todo.claimedBy !== null}
+              >
+                <TaskContent>
+                  <Checkbox
+                    type="checkbox"
+                    checked={todo.checked}
+                    disabled={!isClaimedByCurrentUser}
+                    onChange={() => handleChange(todo.id)}
+                  />
+
+                  <TaskLabel $checked={todo.checked}>
+                    {todo.label}
+                  </TaskLabel>
+                </TaskContent>
+
+                <TaskActions>
+                  {todo.claimedBy === null && (
+                    <ClaimButton onClick={() => claimTodo(todo.id)}>
+                      Claim
+                    </ClaimButton>
+                  )}
+
+                  {isClaimedByCurrentUser && (
+                    <ReleaseButton onClick={() => releaseTodo(todo.id)}>
+                      Release
+                    </ReleaseButton>
+                  )}
+
+                  {isClaimedByOtherUser && (
+                    <ClaimStatus>
+                      Claimed by {todo.claimedByName || "Another user"}
+                    </ClaimStatus>
+                  )}
+
+                  {!isClaimedByOtherUser && (
+                    <DeleteButton onClick={() => deleteTodo(todo.id)}>
+                      Delete
+                    </DeleteButton>
+                  )}
+                </TaskActions>
+              </ListItem>
+            );
+          })}
+        </List>
+
+        <Footer>
+          <span>
+            {activeCount} active / {completedCount} completed
+          </span>
+
+          <ClearButton onClick={clearCompleted}>
+            Clear Completed
+          </ClearButton>
+        </Footer>
+      </Wrapper>
+    </>
   );
 };
 
@@ -1107,17 +1185,157 @@ const Wrapper = styled.div`
   box-shadow: 0 2px 12px rgba(0, 0, 0, 0.1);
 `;
 
-const Title = styled.h1`
-  text-align: center;
+const TopBar = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  position: relative;
   margin-bottom: 25px;
 `;
 
-const UserSection = styled.div`
+const Title = styled.h1`
+  text-align: center;
+  margin: 0;
+`;
+
+const MenuToggleButton = styled.button`
+  position: absolute;
+  right: 0;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 40px;
+  height: 40px;
+  font-size: 25px;
+  background: rgba(255, 255, 255, 0.7);
+  border: 1px solid #aaa;
+  border-radius: 7px;
+  cursor: pointer;
+  color: #333;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.95);
+  }
+`;
+
+const MenuBackdrop = styled.div`
+  position: fixed;
+  inset: 0;
+  z-index: 1000;
+  background: rgba(0, 0, 0, 0.35);
+`;
+
+const SideMenu = styled.aside<{ $open: boolean }>`
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: 1001;
+  width: 280px;
+  max-width: 85vw;
+  padding: 22px;
+  box-sizing: border-box;
+  background: #ffffff;
+  box-shadow: -4px 0 18px rgba(0, 0, 0, 0.2);
+  transform: translateX(${({ $open }) => $open ? "0" : "110%"});
+  transition: transform 0.25s ease;
+  visibility: ${({ $open }) => $open ? "visible" : "hidden"};
+`;
+
+const SideMenuHeader = styled.div`
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 10px;
-  margin-bottom: 20px;
+  margin-bottom: 25px;
+`;
+
+const SideMenuTitle = styled.h2`
+  margin: 0;
+  font-size: 21px;
+  color: #333;
+`;
+
+const CloseMenuButton = styled.button`
+  width: 34px;
+  height: 34px;
+  border: none;
+  background: #eeeeee;
+  color: #333;
+  border-radius: 50%;
+  font-size: 25px;
+  cursor: pointer;
+`;
+
+const UserProfile = styled.div`
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 0;
+`;
+
+const UserAvatar = styled.div`
+  width: 48px;
+  height: 48px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  border-radius: 50%;
+  background: #007bff;
+  color: white;
+  font-size: 21px;
+  font-weight: bold;
+`;
+
+const UserDetails = styled.div`
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+`;
+
+const UserName = styled.div`
+  font-size: 15px;
+  font-weight: bold;
+  color: #333;
+  overflow-wrap: anywhere;
+`;
+
+const UserLabel = styled.div`
+  font-size: 12px;
+  color: #777;
+`;
+
+const MenuDivider = styled.div`
+  height: 1px;
+  background: #e5e5e5;
+  margin: 18px 0;
+`;
+
+const MenuLogoutButton = styled.button`
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px;
+  border: none;
+  border-radius: 7px;
+  background: #fff0f0;
+  color: #dc3545;
+  font-size: 15px;
+  font-weight: bold;
+  text-align: left;
+  cursor: pointer;
+
+  &:hover {
+    background: #ffe0e0;
+  }
+`;
+
+const NotificationArea = styled.div`
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  margin-bottom: 12px;
 `;
 
 const NotificationButton = styled.button`
@@ -1127,7 +1345,11 @@ const NotificationButton = styled.button`
   border: none;
   border-radius: 5px;
   cursor: pointer;
-  &:disabled { opacity: 0.6; cursor: not-allowed; }
+
+  &:disabled {
+    opacity: 0.6;
+    cursor: not-allowed;
+  }
 `;
 
 const NotificationStatus = styled.p`
@@ -1135,15 +1357,6 @@ const NotificationStatus = styled.p`
   color: #444;
   text-align: center;
   font-size: 13px;
-`;
-
-const LogoutButton = styled.button`
-  padding: 8px 14px;
-  background: #dc3545;
-  color: white;
-  border: none;
-  border-radius: 5px;
-  cursor: pointer;
 `;
 
 const Form = styled.form`
@@ -1187,12 +1400,8 @@ const FilterButton = styled.button<{ active: boolean }>`
   border: none;
   border-radius: 5px;
   cursor: pointer;
-
-  background: ${({ active }) =>
-    active ? "#333" : "#eeeeee"};
-
-  color: ${({ active }) =>
-    active ? "#ffffff" : "#333333"};
+  background: ${({ active }) => active ? "#333" : "#eeeeee"};
+  color: ${({ active }) => active ? "#ffffff" : "#333333"};
 `;
 
 const SectionHeading = styled.h3`
@@ -1305,7 +1514,6 @@ const ListItem = styled.li<{
   justify-content: space-between;
   flex-wrap: wrap;
   gap: 10px;
-
   padding: 12px;
   margin-bottom: 10px;
   border-radius: 6px;
@@ -1338,7 +1546,6 @@ const Checkbox = styled.input`
 const TaskLabel = styled.span<{ $checked: boolean }>`
   text-decoration: ${({ $checked }) =>
     $checked ? "line-through" : "none"};
-
   overflow-wrap: anywhere;
 `;
 
@@ -1396,13 +1603,6 @@ const ClearButton = styled.button`
   border: none;
   border-radius: 5px;
   cursor: pointer;
-`;
-
-const CurrentUserText = styled.p`
-  margin-top: 20px;
-  text-align: center;
-  color: #666;
-  font-size: 13px;
 `;
 
 const LoadingText = styled.p`
