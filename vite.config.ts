@@ -17,9 +17,9 @@ export default defineConfig({
       },
       includeAssets: ["favicon.svg"],
       manifest: {
-        name: "Todo List",
-        short_name: "Todo",
-        description: "My personal task management application",
+        name: "Shop Together",
+        short_name: "ShopMate",
+        description: "All your shopping lists in one place",
         theme_color: "#1565C0",
         background_color: "#ffffff",
         display: "standalone",
