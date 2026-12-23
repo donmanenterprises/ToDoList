@@ -26,7 +26,7 @@ export default defineConfig({
         start_url: "/",
         icons: [
           {
-            src: "/icon.svg",
+            src: "/icon1.svg",
             sizes: "any",
             type: "image/svg+xml",
             purpose: "any",

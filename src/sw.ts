@@ -20,8 +20,8 @@ self.addEventListener("push", (event: PushEvent) => {
 
   const options: NotificationOptions = {
     body: data.body || "A new grocery item was added.",
-    icon: "/icon.svg",
-    badge: "/icon.svg",
+    icon: "/icon1.svg",
+    badge: "/icon1.svg",
     data: {
       url: data.url || "/",
     },
