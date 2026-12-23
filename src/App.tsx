@@ -348,7 +348,13 @@ const App: React.FC = () => {
           loadShoppingLists();
         }
       )
-      .subscribe();
+      .subscribe((status, err) => {
+  console.log("Supabase Realtime status:", status);
+
+  if (err) {
+    console.error("Supabase Realtime error:", err);
+  }
+});
 
     return () => {
       supabase.removeChannel(channel);
