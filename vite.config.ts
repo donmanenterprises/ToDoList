@@ -18,7 +18,7 @@ export default defineConfig({
       includeAssets: ["favicon.svg"],
       manifest: {
         name: "ShopMate",
-        short_name: "Shop Together",
+        short_name: "Shop Mate",
         description: "All your shopping lists in one place",
         theme_color: "#1565C0",
         background_color: "#ffffff",
