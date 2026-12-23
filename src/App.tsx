@@ -94,6 +94,7 @@ const App: React.FC = () => {
   const [error, setError] = useState("");
   const [notificationStatus, setNotificationStatus] = useState("");
   const [notificationLoading, setNotificationLoading] = useState(false);
+  const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 
   // -------------------- AUTHENTICATION --------------------
 
@@ -178,6 +179,67 @@ const App: React.FC = () => {
     };
   }, [currentUser]);
 
+  // -------------------- CHECK EXISTING PUSH SUBSCRIPTION --------------------
+
+  useEffect(() => {
+    if (!currentUser) {
+      setNotificationsEnabled(false);
+      setNotificationStatus("");
+      return;
+    }
+
+    let mounted = true;
+
+    const checkSubscription = async () => {
+      try {
+        if (
+          !("serviceWorker" in navigator) ||
+          !("PushManager" in window)
+        ) {
+          return;
+        }
+
+        const registration = await navigator.serviceWorker.ready;
+        const subscription =
+          await registration.pushManager.getSubscription();
+
+        if (!subscription) {
+          if (mounted) {
+            setNotificationsEnabled(false);
+          }
+          return;
+        }
+
+        const { data, error: lookupError } = await supabase
+          .from("push_subscriptions")
+          .select("id")
+          .eq("endpoint", subscription.endpoint)
+          .eq("user_id", currentUser.id)
+          .maybeSingle();
+
+        if (lookupError) {
+          throw lookupError;
+        }
+
+        if (mounted) {
+          setNotificationsEnabled(!!data);
+        }
+      } catch (err) {
+        console.error("Subscription check error:", err);
+
+        if (mounted) {
+          setNotificationsEnabled(false);
+        }
+      }
+    };
+
+    checkSubscription();
+
+    return () => {
+      mounted = false;
+    };
+  }, [currentUser]);
+
   // -------------------- LOAD SHOPPING LISTS --------------------
 
   const loadShoppingLists = useCallback(async () => {
@@ -242,14 +304,23 @@ const App: React.FC = () => {
   useEffect(() => {
     if (!currentUser) return;
 
+    let mounted = true;
+
     const initializeTodos = async () => {
       setLoading(true);
       await loadShoppingLists();
       await loadTodos();
-      setLoading(false);
+
+      if (mounted) {
+        setLoading(false);
+      }
     };
 
     initializeTodos();
+
+    return () => {
+      mounted = false;
+    };
   }, [currentUser, loadShoppingLists, loadTodos]);
 
   // -------------------- REALTIME SYNCHRONIZATION --------------------
@@ -305,7 +376,7 @@ const App: React.FC = () => {
 
       if (!vapidPublicKey) {
         throw new Error(
-          "VITE_VAPID_PUBLIC_KEY is missing. Add your VAPID public key to .env.local and restart the app."
+          "VITE_VAPID_PUBLIC_KEY is missing. Add your VAPID public key to Vercel Environment Variables."
         );
       }
 
@@ -319,7 +390,8 @@ const App: React.FC = () => {
 
       const registration = await navigator.serviceWorker.ready;
 
-      let pushSubscription = await registration.pushManager.getSubscription();
+      let pushSubscription =
+        await registration.pushManager.getSubscription();
 
       if (!pushSubscription) {
         pushSubscription = await registration.pushManager.subscribe({
@@ -339,15 +411,22 @@ const App: React.FC = () => {
         );
       }
 
-      const { data: existingSubscription, error: lookupError } = await supabase
-        .from("push_subscriptions")
-        .select("id")
-        .eq("endpoint", endpoint)
-        .maybeSingle();
+      const { data: existingSubscription, error: lookupError } =
+        await supabase
+          .from("push_subscriptions")
+          .select("id, user_id")
+          .eq("endpoint", endpoint)
+          .maybeSingle();
 
       if (lookupError) throw lookupError;
 
-      if (!existingSubscription) {
+      if (existingSubscription) {
+        if (existingSubscription.user_id !== currentUser.id) {
+          throw new Error(
+            "This browser subscription is already registered to another account. Please use a separate browser profile or device."
+          );
+        }
+      } else {
         const { error: saveError } = await supabase
           .from("push_subscriptions")
           .insert({
@@ -360,11 +439,17 @@ const App: React.FC = () => {
         if (saveError) throw saveError;
       }
 
+      setNotificationsEnabled(true);
       setNotificationStatus("Notifications enabled on this device.");
     } catch (err) {
       console.error("Enable notifications error:", err);
+
+      setNotificationsEnabled(false);
+
       setNotificationStatus(
-        err instanceof Error ? err.message : "Unable to enable notifications."
+        err instanceof Error
+          ? err.message
+          : "Unable to enable notifications."
       );
     } finally {
       setNotificationLoading(false);
@@ -749,7 +834,7 @@ const App: React.FC = () => {
 
   return (
     <Wrapper>
-      <Title>Grocery Shopping Lists</Title>
+      <Title>పొట్ట తిప్పలు</Title>
 
       {error && <ErrorMessage>{error}</ErrorMessage>}
 
@@ -758,13 +843,15 @@ const App: React.FC = () => {
           Logged in as: <strong>{currentUserName || "Loading profile..."}</strong>
         </CurrentUserText>
 
-        <NotificationButton
-          type="button"
-          onClick={enableNotifications}
-          disabled={notificationLoading}
-        >
-          {notificationLoading ? "Enabling..." : "Enable Notifications"}
-        </NotificationButton>
+        {!notificationsEnabled && (
+          <NotificationButton
+            type="button"
+            onClick={enableNotifications}
+            disabled={notificationLoading}
+          >
+            {notificationLoading ? "Enabling..." : "Enable Notifications"}
+          </NotificationButton>
+        )}
 
         <LogoutButton type="button" onClick={handleLogout}>
           Logout
