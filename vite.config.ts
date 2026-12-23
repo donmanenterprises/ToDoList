@@ -11,24 +11,36 @@ export default defineConfig({
       srcDir: "src",
       filename: "sw.ts",
       registerType: "autoUpdate",
+
       devOptions: {
         enabled: true,
         type: "module",
       },
-      includeAssets: ["favicon.svg"],
+
+      includeAssets: [
+        "apple-touch-icon.png",
+      ],
+
       manifest: {
         name: "ShopMate",
-        short_name: "Shop Mate",
+        short_name: "ShopMate",
         description: "All your shopping lists in one place",
         theme_color: "#1565C0",
         background_color: "#ffffff",
         display: "standalone",
         start_url: "/",
+
         icons: [
           {
-            src: "/icon1.svg",
-            sizes: "any",
-            type: "image/svg+xml",
+            src: "/pwa-192x192.png",
+            sizes: "192x192",
+            type: "image/png",
+            purpose: "any",
+          },
+          {
+            src: "/pwa-512x512.png",
+            sizes: "512x512",
+            type: "image/png",
             purpose: "any",
           },
         ],
