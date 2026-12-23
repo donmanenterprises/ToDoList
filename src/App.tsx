@@ -992,12 +992,12 @@ const App: React.FC = () => {
       <Form onSubmit={addTodo}>
         <Input
           type="text"
-          placeholder="Enter a new task..."
+          placeholder="Enter a new item..."
           value={input}
           onChange={(event) => setInput(event.target.value)}
         />
 
-        <Button type="submit">Add Task</Button>
+        <Button type="submit">Add Item</Button>
       </Form>
 
       <FilterContainer>
