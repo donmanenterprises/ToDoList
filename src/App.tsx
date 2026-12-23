@@ -81,6 +81,10 @@ const App: React.FC = () => {
   const [selectedListId, setSelectedListId] = useState("");
   const [newListName, setNewListName] = useState("");
 
+  const [listManagerOpen, setListManagerOpen] = useState(false);
+  const [isRenamingList, setIsRenamingList] = useState(false);
+  const [renameListName, setRenameListName] = useState("");
+
   const [input, setInput] = useState("");
   const [filter, setFilter] = useState<Filter>("all");
 
@@ -349,12 +353,12 @@ const App: React.FC = () => {
         }
       )
       .subscribe((status, err) => {
-  console.log("Supabase Realtime status:", status);
+        console.log("Supabase Realtime status:", status);
 
-  if (err) {
-    console.error("Supabase Realtime error:", err);
-  }
-});
+        if (err) {
+          console.error("Supabase Realtime error:", err);
+        }
+      });
 
     return () => {
       supabase.removeChannel(channel);
@@ -728,23 +732,36 @@ const App: React.FC = () => {
     setNewListName("");
     setFilter("all");
     setError("");
+    setListManagerOpen(false);
   };
 
-  const renameShoppingList = async () => {
+  const startRenamingList = () => {
     const selectedList = shoppingLists.find(
       (list) => list.id === selectedListId
     );
 
     if (!selectedList) return;
 
-    const proposedName = window.prompt(
-      "Enter the new list name:",
-      selectedList.name
+    setRenameListName(selectedList.name);
+    setIsRenamingList(true);
+    setError("");
+  };
+
+  const cancelRenamingList = () => {
+    setIsRenamingList(false);
+    setRenameListName("");
+  };
+
+  const renameShoppingList = async (event: React.FormEvent<HTMLFormElement>) => {
+    event.preventDefault();
+
+    const selectedList = shoppingLists.find(
+      (list) => list.id === selectedListId
     );
 
-    if (proposedName === null) return;
+    if (!selectedList) return;
 
-    const name = proposedName.trim();
+    const name = renameListName.trim();
 
     if (!name) {
       setError("List name cannot be empty.");
@@ -773,6 +790,8 @@ const App: React.FC = () => {
         .sort((a, b) => a.name.localeCompare(b.name))
     );
 
+    setIsRenamingList(false);
+    setRenameListName("");
     setError("");
   };
 
@@ -821,6 +840,8 @@ const App: React.FC = () => {
       ""
     );
 
+    setIsRenamingList(false);
+    setRenameListName("");
     setError("");
   };
 
@@ -868,7 +889,22 @@ const App: React.FC = () => {
         <NotificationStatus>{notificationStatus}</NotificationStatus>
       )}
 
-      <SectionHeading>Shopping Lists</SectionHeading>
+      <ShoppingListsHeading>
+        <SectionHeading>Shopping Lists</SectionHeading>
+
+        <ToggleListManagerButton
+          type="button"
+          onClick={() => {
+            setListManagerOpen((open) => !open);
+            setIsRenamingList(false);
+            setError("");
+          }}
+          aria-expanded={listManagerOpen}
+          aria-label={listManagerOpen ? "Close shopping list management" : "Open shopping list management"}
+        >
+          {listManagerOpen ? "−" : "+"}
+        </ToggleListManagerButton>
+      </ShoppingListsHeading>
 
       <ListTabs>
         {shoppingLists.map((list) => (
@@ -880,6 +916,7 @@ const App: React.FC = () => {
               setSelectedListId(list.id);
               setFilter("all");
               setError("");
+              setIsRenamingList(false);
             }}
           >
             {list.name} ({todos.filter((todo) => todo.list_id === list.id).length})
@@ -887,39 +924,66 @@ const App: React.FC = () => {
         ))}
       </ListTabs>
 
-      <ListManagement>
-        <NewListForm onSubmit={createShoppingList}>
-          <Input
-            type="text"
-            placeholder="New store/list name"
-            value={newListName}
-            onChange={(event) => setNewListName(event.target.value)}
-          />
+      {listManagerOpen && (
+        <ListManagement>
+          <NewListForm onSubmit={createShoppingList}>
+            <Input
+              type="text"
+              placeholder="New store/list name"
+              value={newListName}
+              onChange={(event) => setNewListName(event.target.value)}
+            />
 
-          <Button type="submit">Add List</Button>
-        </NewListForm>
+            <Button type="submit" disabled={!newListName.trim()}>
+              Add List
+            </Button>
+          </NewListForm>
 
-        <ListManagementActions>
-          <SmallActionButton
-            type="button"
-            onClick={renameShoppingList}
-            disabled={!selectedListId}
-          >
-            Rename
-          </SmallActionButton>
+          <ListManagementActions>
+            <SmallActionButton
+              type="button"
+              onClick={startRenamingList}
+              disabled={!selectedListId}
+            >
+              Rename
+            </SmallActionButton>
 
-          <SmallActionButton
-            type="button"
-            onClick={deleteShoppingList}
-            disabled={
-              !selectedListId ||
-              shoppingLists.find((list) => list.id === selectedListId)?.name === "General"
-            }
-          >
-            Delete List
-          </SmallActionButton>
-        </ListManagementActions>
-      </ListManagement>
+            <SmallActionButton
+              type="button"
+              onClick={deleteShoppingList}
+              disabled={
+                !selectedListId ||
+                shoppingLists.find((list) => list.id === selectedListId)?.name === "General"
+              }
+            >
+              Delete List
+            </SmallActionButton>
+          </ListManagementActions>
+
+          {isRenamingList && (
+            <RenameListForm onSubmit={renameShoppingList}>
+              <Input
+                type="text"
+                placeholder="Enter new list name"
+                value={renameListName}
+                onChange={(event) => setRenameListName(event.target.value)}
+                autoFocus
+              />
+
+              <Button type="submit" disabled={!renameListName.trim()}>
+                Save
+              </Button>
+
+              <SmallActionButton
+                type="button"
+                onClick={cancelRenamingList}
+              >
+                Cancel
+              </SmallActionButton>
+            </RenameListForm>
+          )}
+        </ListManagement>
+      )}
 
       <SectionHeading>
         {shoppingLists.find((list) => list.id === selectedListId)?.name || "Selected list"} Items
@@ -1090,6 +1154,7 @@ const Form = styled.form`
 
 const Input = styled.input`
   flex: 1;
+  min-width: 0;
   padding: 12px;
   border: 1px solid #ccc;
   border-radius: 5px;
@@ -1103,6 +1168,11 @@ const Button = styled.button`
   border: none;
   border-radius: 5px;
   cursor: pointer;
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
 `;
 
 const FilterContainer = styled.div`
@@ -1130,6 +1200,37 @@ const SectionHeading = styled.h3`
   color: #333;
 `;
 
+const ShoppingListsHeading = styled.div`
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin: 18px 0 10px;
+
+  h3 {
+    margin: 0;
+  }
+`;
+
+const ToggleListManagerButton = styled.button`
+  width: 32px;
+  height: 32px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 24px;
+  font-weight: bold;
+  line-height: 1;
+  background: rgba(255, 255, 255, 0.65);
+  color: #333;
+  border: 1px solid #aaa;
+  border-radius: 6px;
+  cursor: pointer;
+
+  &:hover {
+    background: rgba(255, 255, 255, 0.9);
+  }
+`;
+
 const ListTabs = styled.div`
   display: flex;
   flex-wrap: wrap;
@@ -1151,11 +1252,23 @@ const ListManagement = styled.div`
   flex-direction: column;
   gap: 9px;
   margin-bottom: 18px;
+  padding: 12px;
+  background: rgba(255, 255, 255, 0.35);
+  border: 1px solid rgba(150, 150, 150, 0.35);
+  border-radius: 8px;
 `;
 
 const NewListForm = styled.form`
   display: flex;
   gap: 8px;
+`;
+
+const RenameListForm = styled.form`
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid rgba(120, 120, 120, 0.3);
 `;
 
 const ListManagementActions = styled.div`
@@ -1170,7 +1283,11 @@ const SmallActionButton = styled.button`
   border: 1px solid #ccc;
   border-radius: 5px;
   cursor: pointer;
-  &:disabled { opacity: 0.5; cursor: not-allowed; }
+
+  &:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
+  }
 `;
 
 const List = styled.ul`
@@ -1195,8 +1312,8 @@ const ListItem = styled.li<{
 
   background-color: ${({ $checked, $claimed }) =>
     $checked || $claimed
-    ? "rgba(255, 0, 0, 0.25)"
-    : "rgba(0, 128, 0, 0.25)"};
+      ? "rgba(255, 0, 0, 0.25)"
+      : "rgba(0, 128, 0, 0.25)"};
 
   border: 1px solid
     ${({ $checked, $claimed }) =>
