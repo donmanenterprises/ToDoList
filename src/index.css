@@ -1,11 +1,13 @@
 html, body {
-  background: #03153e;
-  font-size: 1.1rem;
-  font-family: 'Roboto', Arial, sans-serif;
-  height: 100%;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
+  margin: 0;
+  min-height: 100vh;
+  background-image:
+    linear-gradient(rgba(255,255,255,0.25), rgba(255,255,255,0.25)),
+    url("/grocery-background.png");
+  background-size: cover;
+  background-position: center;
+  background-repeat: no-repeat;
+  background-attachment: fixed;
 }
 
 * {
