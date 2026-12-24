@@ -27,15 +27,9 @@ type Todo = {
 type ShoppingList = {
   id: string;
   name: string;
-  household_id: string | null;
   created_by: string | null;
 };
 
-type Household = {
-  id: string;
-  name: string;
-  owner_id: string;
-};
 
 type Filter = "all" | "active" | "completed";
 
@@ -89,12 +83,6 @@ const sortTodos = (todos: Todo[]): Todo[] => {
 const App: React.FC = () => {
   const [todos, setTodos] = useState<Todo[]>([]);
   const [shoppingLists, setShoppingLists] = useState<ShoppingList[]>([]);
-  const [households, setHouseholds] = useState<Household[]>([]);
-
-  const [selectedHouseholdId, setSelectedHouseholdId] = useState("");
-  const [newHouseholdName, setNewHouseholdName] = useState("");
-  const [householdManagerOpen, setHouseholdManagerOpen] = useState(false);
-  const [householdCreating, setHouseholdCreating] = useState(false);
 
   const [selectedListId, setSelectedListId] = useState("");
   const [newListName, setNewListName] = useState("");
@@ -120,14 +108,6 @@ const App: React.FC = () => {
   const [notificationLoading, setNotificationLoading] = useState(false);
   const [notificationsEnabled, setNotificationsEnabled] = useState(false);
 
-  const selectedHousehold = households.find(
-    (household) => household.id === selectedHouseholdId
-  );
-
-  // A user can own only one household, regardless of membership elsewhere.
-  const ownsHousehold = households.some(
-    (household) => household.owner_id === currentUser?.id
-  );
 
   // -------------------- AUTHENTICATION --------------------
 
@@ -270,118 +250,14 @@ const App: React.FC = () => {
     };
   }, [currentUser]);
 
-  // -------------------- LOAD HOUSEHOLDS --------------------
-
-  const loadHouseholds = useCallback(async () => {
-    const { data, error: householdError } = await supabase
-      .from("households")
-      .select("id, name, owner_id")
-      .order("name", { ascending: true });
-
-    if (householdError) {
-      console.error("Household loading error:", householdError);
-      setError(householdError.message);
-      return;
-    }
-
-    const loadedHouseholds: Household[] = data || [];
-
-    setHouseholds(loadedHouseholds);
-
-    setSelectedHouseholdId((currentId) => {
-      if (
-        currentId &&
-        loadedHouseholds.some((household) => household.id === currentId)
-      ) {
-        return currentId;
-      }
-
-      return "";
-    });
-  }, []);
-
-  // -------------------- CREATE HOUSEHOLD --------------------
-
-  const createHousehold = async (
-    event: React.FormEvent<HTMLFormElement>
-  ) => {
-    event.preventDefault();
-
-    if (!currentUser) return;
-
-    // Frontend protection. The database also enforces this rule.
-    if (ownsHousehold) {
-      setError(
-        "You already own a household. You can join other households by invitation, but cannot create another one."
-      );
-      return;
-    }
-
-    const name = newHouseholdName.trim();
-
-    if (!name) {
-      setError("Enter a household name.");
-      return;
-    }
-
-    if (name.length > 100) {
-      setError("Household name cannot exceed 100 characters.");
-      return;
-    }
-
-    setHouseholdCreating(true);
-    setError("");
-
-    try {
-      const { data: householdId, error: createError } =
-        await supabase.rpc("create_household", {
-          p_name: name,
-        });
-
-      if (createError) throw createError;
-
-      if (!householdId) {
-        throw new Error("Household creation did not return an ID.");
-      }
-
-      await loadHouseholds();
-
-      setSelectedHouseholdId(householdId);
-      setNewHouseholdName("");
-      setHouseholdManagerOpen(false);
-      setListManagerOpen(false);
-      setIsRenamingList(false);
-      setSelectedListId("");
-      setFilter("all");
-      setError("");
-    } catch (err) {
-      console.error("Create household error:", err);
-
-      setError(
-        err instanceof Error
-          ? err.message
-          : "Unable to create household."
-      );
-    } finally {
-      setHouseholdCreating(false);
-    }
-  };
-
   // -------------------- LOAD SHOPPING LISTS --------------------
 
   const loadShoppingLists = useCallback(async () => {
-    let query = supabase
+    const { data, error: listsError } = await supabase
       .from("shopping_lists")
-      .select("id, name, household_id, created_by")
+      .select("id, name, created_by")
+      .is("household_id", null)
       .order("name", { ascending: true });
-
-    if (selectedHouseholdId) {
-      query = query.eq("household_id", selectedHouseholdId);
-    } else {
-      query = query.is("household_id", null);
-    }
-
-    const { data, error: listsError } = await query;
 
     if (listsError) {
       console.error("Shopping list loading error:", listsError);
@@ -404,7 +280,7 @@ const App: React.FC = () => {
         ""
       );
     });
-  }, [selectedHouseholdId]);
+  }, []);
 
   // -------------------- LOAD TODOS --------------------
 
@@ -440,10 +316,8 @@ const App: React.FC = () => {
 
   useEffect(() => {
     if (!currentUser) {
-      setHouseholds([]);
       setShoppingLists([]);
       setTodos([]);
-      setSelectedHouseholdId("");
       setSelectedListId("");
       return;
     }
@@ -453,10 +327,7 @@ const App: React.FC = () => {
     const initializeData = async () => {
       setLoading(true);
 
-      await Promise.all([
-        loadHouseholds(),
-        loadTodos(),
-      ]);
+      await Promise.all([loadTodos(), loadShoppingLists()]);
 
       if (mounted) {
         setLoading(false);
@@ -468,15 +339,8 @@ const App: React.FC = () => {
     return () => {
       mounted = false;
     };
-  }, [currentUser, loadHouseholds, loadTodos]);
+  }, [currentUser, loadTodos, loadShoppingLists]);
 
-  // -------------------- LOAD LISTS WHEN LOCATION CHANGES --------------------
-
-  useEffect(() => {
-    if (!currentUser) return;
-
-    loadShoppingLists();
-  }, [currentUser, selectedHouseholdId, loadShoppingLists]);
 
   // -------------------- REALTIME --------------------
 
@@ -503,15 +367,6 @@ const App: React.FC = () => {
         },
         () => loadShoppingLists()
       )
-      .on(
-        "postgres_changes",
-        {
-          event: "*",
-          schema: "public",
-          table: "households",
-        },
-        () => loadHouseholds()
-      )
       .subscribe((status, err) => {
         console.log("Supabase Realtime status:", status);
 
@@ -527,7 +382,6 @@ const App: React.FC = () => {
     currentUser,
     loadTodos,
     loadShoppingLists,
-    loadHouseholds,
   ]);
 
   // -------------------- ENABLE NOTIFICATIONS --------------------
@@ -874,20 +728,6 @@ const App: React.FC = () => {
     (todo) => todo.checked
   ).length;
 
-  // -------------------- SWITCH PERSONAL / HOUSEHOLD --------------------
-
-  const changeLocation = (householdId: string) => {
-    setSelectedHouseholdId(householdId);
-    setSelectedListId("");
-    setFilter("all");
-    setInput("");
-    setListManagerOpen(false);
-    setIsRenamingList(false);
-    setError("");
-    setMenuOpen(false);
-    setHouseholdManagerOpen(false);
-  };
-
   // -------------------- SHOPPING LIST ACTIONS --------------------
 
   const createShoppingList = async (
@@ -899,14 +739,15 @@ const App: React.FC = () => {
 
     if (!name || !currentUser) return;
 
+
     const { data, error: createError } = await supabase
       .from("shopping_lists")
       .insert({
         name,
         created_by: currentUser.id,
-        household_id: selectedHouseholdId || null,
+        household_id: null,
       })
-      .select("id, name, household_id, created_by")
+      .select("id, name, created_by")
       .single();
 
     if (createError) {
@@ -968,7 +809,7 @@ const App: React.FC = () => {
       .from("shopping_lists")
       .update({ name })
       .eq("id", selectedList.id)
-      .select("id, name, household_id, created_by")
+      .select("id, name, created_by")
       .single();
 
     if (renameError) {
@@ -998,7 +839,7 @@ const App: React.FC = () => {
 
     if (!selectedList) return;
 
-    if (selectedList.name === "General" && !selectedHouseholdId) {
+    if (selectedList.name === "General") {
       setError("The General list cannot be deleted.");
       return;
     }
@@ -1052,7 +893,7 @@ const App: React.FC = () => {
   }
 
   if (loading) {
-    return <LoadingText>Loading shared tasks...</LoadingText>;
+    return <LoadingText>Loading your shopping lists...</LoadingText>;
   }
 
   return (
@@ -1086,117 +927,6 @@ const App: React.FC = () => {
             <UserLabel>Logged in</UserLabel>
           </UserDetails>
         </UserProfile>
-
-        <MenuDivider />
-
-        {/* HOUSEHOLD MANAGEMENT - SIDE MENU ONLY */}
-
-        <MenuSectionHeading>
-          <span>Households</span>
-
-          <ToggleListManagerButton
-            type="button"
-            onClick={() => {
-              setHouseholdManagerOpen((open) => !open);
-              setError("");
-            }}
-            aria-expanded={householdManagerOpen}
-            aria-label={
-              householdManagerOpen
-                ? "Close household management"
-                : "Open household management"
-            }
-          >
-            {householdManagerOpen ? "−" : "+"}
-          </ToggleListManagerButton>
-        </MenuSectionHeading>
-
-        <HouseholdSelector
-          value={selectedHouseholdId}
-          onChange={(event) => changeLocation(event.target.value)}
-        >
-          <option value="">DonMan</option>
-
-          {households.map((household) => (
-            <option key={household.id} value={household.id}>
-              {household.name}
-              {household.owner_id === currentUser.id ? " (Owner)" : ""}
-            </option>
-          ))}
-        </HouseholdSelector>
-
-        {selectedHousehold && (
-          <HouseholdDescription>
-            Viewing <strong>{selectedHousehold.name}</strong>.
-          </HouseholdDescription>
-        )}
-
-        {householdManagerOpen && (
-          <HouseholdManagement>
-            {ownsHousehold ? (
-              <>
-                <ManagementTitle>Household Ownership</ManagementTitle>
-
-                <p>
-                  You already own a household. You can continue to join
-                  other households through invitations, but you cannot
-                  create another household.
-                </p>
-              </>
-            ) : (
-              <>
-                <ManagementTitle>Create a Household</ManagementTitle>
-
-                <p>
-                  Create your own household to organize shopping lists
-                  with invited household members. You can still belong
-                  to other households as a member.
-                </p>
-
-                <NewListForm onSubmit={createHousehold}>
-                  <Input
-                    type="text"
-                    placeholder="Household name"
-                    value={newHouseholdName}
-                    maxLength={100}
-                    onChange={(event) =>
-                      setNewHouseholdName(event.target.value)
-                    }
-                  />
-
-                  <Button
-                    type="submit"
-                    disabled={
-                      !newHouseholdName.trim() || householdCreating
-                    }
-                  >
-                    {householdCreating ? "Creating..." : "Create"}
-                  </Button>
-                </NewListForm>
-              </>
-            )}
-
-            <HouseholdList>
-              {households.length === 0 ? (
-                <HouseholdEmpty>
-                  You haven't created or joined a household yet.
-                </HouseholdEmpty>
-              ) : (
-                households.map((household) => (
-                  <HouseholdItem key={household.id}>
-                    <span>{household.name}</span>
-
-                    <HouseholdRole>
-                      {household.owner_id === currentUser.id
-                        ? "Owner"
-                        : "Member"}
-                    </HouseholdRole>
-                  </HouseholdItem>
-                ))
-              )}
-            </HouseholdList>
-          </HouseholdManagement>
-        )}
 
         <MenuDivider />
 
@@ -1250,9 +980,7 @@ const App: React.FC = () => {
 
         <ShoppingListsHeading>
           <SectionHeading>
-            {selectedHousehold
-              ? `${selectedHousehold.name} Shopping Lists`
-              : "Shopping Lists"}
+            Shopping Lists
           </SectionHeading>
 
           <ToggleListManagerButton
@@ -1295,9 +1023,7 @@ const App: React.FC = () => {
 
         {shoppingLists.length === 0 && (
           <EmptyListsMessage>
-            {selectedHousehold
-              ? "This household doesn't have any shopping lists yet. Create one below."
-              : "You don't have any personal shopping lists."}
+            You don't have any personal shopping lists. Create one below.
           </EmptyListsMessage>
         )}
 
@@ -1330,12 +1056,9 @@ const App: React.FC = () => {
                 onClick={deleteShoppingList}
                 disabled={
                   !selectedListId ||
-                  (
-                    !selectedHouseholdId &&
-                    shoppingLists.find(
-                      (list) => list.id === selectedListId
-                    )?.name === "General"
-                  )
+                  shoppingLists.find(
+                    (list) => list.id === selectedListId
+                  )?.name === "General"
                 }
               >
                 Delete List
@@ -1621,15 +1344,6 @@ const MenuDivider = styled.div`
   margin: 18px 0;
 `;
 
-const MenuSectionHeading = styled.div`
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  margin: 8px 0 12px;
-  font-size: 17px;
-  font-weight: bold;
-  color: #333;
-`;
 
 const MenuLogoutButton = styled.button`
   width: 100%;
@@ -1740,73 +1454,6 @@ const ShoppingListsHeading = styled.div`
   }
 `;
 
-const HouseholdSelector = styled.select`
-  width: 100%;
-  padding: 11px;
-  border: 1px solid #aaa;
-  border-radius: 6px;
-  background: rgba(255, 255, 255, 0.8);
-  color: #333;
-  font-size: 15px;
-`;
-
-const HouseholdDescription = styled.p`
-  margin: 8px 0;
-  font-size: 13px;
-  color: #444;
-`;
-
-const HouseholdManagement = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 9px;
-  margin: 12px 0 18px;
-  padding: 14px;
-  background: rgba(245, 245, 245, 0.9);
-  border: 1px solid rgba(150, 150, 150, 0.35);
-  border-radius: 8px;
-
-  p {
-    margin: 0;
-    font-size: 13px;
-    line-height: 1.5;
-    color: #555;
-  }
-`;
-
-const ManagementTitle = styled.h4`
-  margin: 0;
-  color: #333;
-`;
-
-const HouseholdList = styled.div`
-  display: flex;
-  flex-direction: column;
-  gap: 7px;
-  margin-top: 8px;
-`;
-
-const HouseholdItem = styled.div`
-  display: flex;
-  justify-content: space-between;
-  align-items: center;
-  gap: 10px;
-  padding: 9px;
-  border-radius: 5px;
-  background: rgba(255, 255, 255, 0.7);
-  overflow-wrap: anywhere;
-`;
-
-const HouseholdRole = styled.span`
-  flex-shrink: 0;
-  font-size: 12px;
-  color: #555;
-`;
-
-const HouseholdEmpty = styled.p`
-  font-size: 13px;
-  color: #666;
-`;
 
 const EmptyListsMessage = styled.p`
   margin: 12px 0;
